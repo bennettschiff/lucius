@@ -8,11 +8,20 @@ struct HistoryView: View {
             Text("Reports & history").font(.system(size: 30, weight: .semibold))
             Text("Reopen your last 10 reports of each type, or browse 40 activity summaries. Saved on this Mac.").font(.system(size: 13)).foregroundStyle(Theme.dim)
             if let notice = store.persistenceNotice { Text(notice).foregroundStyle(Theme.amber).font(.system(size: 12)) }
-            if store.incidents.isEmpty && store.checkupReports.isEmpty && store.diagnosticReports.isEmpty && store.hardwareReports.isEmpty {
+            if store.recordings.isEmpty && store.incidents.isEmpty && store.checkupReports.isEmpty && store.diagnosticReports.isEmpty && store.hardwareReports.isEmpty {
                 ContentUnavailableView("No scans yet", systemImage: "clock.arrow.circlepath", description: Text("Run your first scan to start a local history."))
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
+                        if !store.recordings.isEmpty {
+                            Text("SYSTEM RECORDINGS").eyebrow()
+                            ForEach(store.recordings) { item in
+                                reportButton("System recording", date: item.startedAt,
+                                             detail: "\(item.samples.count) samples · \(item.completed ? "Complete" : "Partial")") {
+                                    store.selectedRecordingID = item.id; store.section = .recording
+                                }.disabled(store.isRecording)
+                            }
+                        }
                         if !store.checkupReports.isEmpty {
                             Text("CHECKUPS").eyebrow()
                             ForEach(store.checkupReports) { report in
@@ -24,7 +33,7 @@ struct HistoryView: View {
                         if !store.diagnosticReports.isEmpty {
                             Text("SYSTEM OVERVIEWS").eyebrow().padding(.top, 8)
                             ForEach(store.diagnosticReports, id: \.startedAt) { report in
-                                reportButton("System overview", date: report.completedAt,
+                                reportButton(report.guidedCheckup?.title ?? "System overview", date: report.completedAt,
                                              detail: "\(report.completed ? "Finished" : "Partial") · \(report.reviewCount) to review · \(report.unavailableCount) unavailable") {
                                     store.showDiagnosticReport(report)
                                 }.disabled(store.isDiagnosing)

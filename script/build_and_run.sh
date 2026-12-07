@@ -30,6 +30,8 @@ BUILD_BINARY="$(swift build --disable-sandbox --show-bin-path)/Lucius"
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Helpers"
 cp "$BUILD_BINARY" "$APP_BINARY"
 cp "$(dirname "$BUILD_BINARY")/LuciusDiagnosticWorker" "$APP_BUNDLE/Contents/Helpers/"
+mkdir -p "$APP_BUNDLE/Contents/Resources/Diagnostics"
+cp Resources/Diagnostics/*.mp4 "$APP_BUNDLE/Contents/Resources/Diagnostics/"
 cp THIRD-PARTY-NOTICES.md "$APP_BUNDLE/Contents/Resources/"
 /usr/bin/codesign --force --sign - "$APP_BUNDLE/Contents/Helpers/LuciusDiagnosticWorker"
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'

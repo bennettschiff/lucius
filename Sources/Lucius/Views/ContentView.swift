@@ -11,6 +11,7 @@ struct ContentView: View {
                 Group {
                     switch store.section {
                     case .home: CheckupView(store: store)
+                    case .recording: RecordingView(store: store)
                     case .scan: ScanView(store: store)
                     case .diagnostics: DiagnosticsView(store: store)
                     case .hardware: HardwareTestsView(store: store)
@@ -53,6 +54,7 @@ struct SidebarView: View {
                 }
                 Section("Tools") {
                     sidebarRow(.scan)
+                    sidebarRow(.recording)
                     sidebarRow(.diagnostics)
                     sidebarRow(.hardware)
                 }

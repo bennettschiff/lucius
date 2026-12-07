@@ -17,12 +17,16 @@ public struct ComponentResult: Identifiable, Sendable {
     public let observation: ComponentObservation
     public let checkedAt: Date
     public var averageCPU: Double? { cpuSamples.isEmpty ? nil : cpuSamples.reduce(0, +) / Double(cpuSamples.count) }
+    public var sustainedCPUFloor: Double? {
+        guard cpuSamples.count >= Scanner.elevatedSampleCount else { return nil }
+        return cpuSamples.suffix(Scanner.elevatedSampleCount).min()
+    }
     public var footprint: UInt64? { processes.count == 1 && processes[0].metricsAvailable ? processes[0].footprint : nil }
     public var identity: ProcessIdentity? { processes.count == 1 ? processes[0].identity : nil }
     public var explanation: String {
         switch observation {
         case .observed: "No sustained high CPU was measured in this window. A running process may still have an unresponsive interface."
-        case .elevated: "CPU remained elevated across several measurements. This may explain your symptom, but legitimate work can also cause it."
+        case .elevated: "CPU stayed at or above \(Scanner.elevatedCPUPercent.formatted())% of one core for the last \(Scanner.elevatedSampleCount) samples. If this coincides with the symptom, check again after any expected activity has settled."
         case .unavailable: "The process was identified, but macOS did not provide enough resource measurements."
         case .notObserved: "No matching process was observed. It may be inactive, inaccessible, or use a different path on this macOS version."
         case .changed: "The process appeared, exited, or was replaced during the scan. A fresh check can establish a stable measurement."
@@ -38,13 +42,26 @@ public struct ScanUpdate: Sendable {
 }
 
 public enum Scanner {
+    static let elevatedCPUPercent = 70.0
+    static let elevatedSampleCount = 3
+
+    public static func cpuReference(sustained: Double?) -> DiagnosticReference {
+        let threshold = elevatedCPUPercent.formatted() + "%"
+        let maximum = max(100, sustained ?? 0)
+        return .init("Sustained CPU", "Lucius flags \(threshold) of one core or more in each of the last \(elevatedSampleCount) samples. The marker shows the lowest of those samples. Activity above 100% spans multiple cores.",
+                     reading: sustained.map { $0.formatted(.number.precision(.fractionLength(1))) + "% minimum" },
+                     scale: .number(current: sustained, maximum: maximum, cutoff: elevatedCPUPercent, reviewBelow: false,
+                                    labels: ["0%", maximum.formatted(.number.precision(.fractionLength(0...1))) + "%"]))
+    }
+
     public static func assessment(samples: [Double], count: Int, metrics: Bool, changed: Bool) -> ComponentObservation {
         if count == 0 { return .notObserved }
         if count > 1 { return .ambiguous }
         if changed { return .changed }
         if !metrics || samples.isEmpty { return .unavailable }
         // Require three consecutive elevated observations, not a single spike.
-        if samples.count >= 3 && samples.suffix(3).allSatisfy({ $0 >= 70 }) { return .elevated }
+        if samples.count >= elevatedSampleCount &&
+            samples.suffix(elevatedSampleCount).allSatisfy({ $0 >= elevatedCPUPercent }) { return .elevated }
         return .observed
     }
 

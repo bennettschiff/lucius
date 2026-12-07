@@ -42,7 +42,12 @@ public enum HardwareEngine {
         } else {
             switch test {
             case .cpu: result = await cpu(emit)
-            case .memory: result = memory(emit)
+            case .memory: result = memory(test, mebibytes: 64, emit)
+            case .memoryExtended:
+                let size = min(512, max(128, Int(ProcessInfo.processInfo.physicalMemory / 1_048_576 / 32)))
+                result = memory(test, mebibytes: size, emit)
+            case .render: result = GraphicsWorkloads.render()
+            case .media: result = await GraphicsWorkloads.video(emit)
             case .gpu: result = gpu(emit)
             case .cooling: result = await cooling(emit)
             }
@@ -55,14 +60,54 @@ public enum HardwareEngine {
     static func floatAnswer() -> Double { lc_cpu_float_answer() }
     static func cpu(_ emit: @escaping @Sendable (HardwareProgress) -> Void) async -> HardwareTestResult {
         let workers = min(4, ProcessInfo.processInfo.activeProcessorCount)
-        let counts = await withTaskGroup(of: (Int, Int, Bool).self) { group in
+        let phases: [(label: String, workers: Int, seconds: Double)] = [
+            ("Single-worker", 1, 0.75),
+            ("Multithread start", workers, 1.5),
+            ("Multithread end", workers, 1.5)
+        ]
+        var metrics: [HardwareMetric] = [.init("Multithread workers", "\(workers)")]
+        var rates: [Double] = []
+        var total = 0
+        var mismatches = 0
+        var complete = true
+        for (index, phase) in phases.enumerated() {
+            let begin = ProcessInfo.processInfo.systemUptime
+            let result = await cpuPhase(workers: phase.workers, seconds: phase.seconds)
+            let elapsed = max(0.001, ProcessInfo.processInfo.systemUptime - begin)
+            let rate = Double(result.checks) / elapsed
+            total += result.checks
+            mismatches += result.errors
+            metrics.append(.init(phase.label, "\(rate.formatted(.number.precision(.fractionLength(0)))) checks/s"))
+            if result.stopped { complete = false; break }
+            rates.append(rate)
+            emit(.init(.cpu, Double(index + 1) / Double(phases.count), phase.label + " finished"))
+        }
+        if rates.count == 3, rates[1] > 0 {
+            let change = (rates[2] - rates[1]) / rates[1]
+            metrics.append(.init("Multithread rate change", change.formatted(.percent.precision(.fractionLength(1)))))
+        }
+        metrics += [.init("Completed checks", total.formatted()), .init("Mismatches", mismatches.formatted())]
+        let status: HardwareOutcome = mismatches > 0 ? .failed : (complete ? .passed : .stopped)
+        return .init(test: .cpu, outcome: status,
+                     summary: "\(total.formatted()) known-answer checks. \(mismatches.formatted()) mismatches." + (complete ? "" : " Pressure or cancellation stopped the workload."),
+                     metrics: metrics,
+                     nextStep: mismatches > 0 ? "Repeat when the Mac has cooled. Persistent mismatches warrant Apple Diagnostics."
+                         : "Compare throughput on the same Mac under similar conditions. Scheduling and other apps can affect the result.")
+    }
+
+    private static func cpuPhase(workers: Int, seconds: Double) async -> (checks: Int, errors: Int, stopped: Bool) {
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(seconds))
+        return await withTaskGroup(of: (Int, Int, Bool).self) { group in
             for _ in 0..<workers {
                 group.addTask {
-                    var checked = 0; var errors = 0
-                    let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-                    for iteration in 0..<8192 {
-                        if iteration >= 128 && ContinuousClock.now >= deadline { break }
-                        if safetyReason() != nil || Task.isCancelled { return (checked, errors, true) }
+                    var checked = 0
+                    var errors = 0
+                    for iteration in 0..<65_536 {
+                        if iteration.isMultiple(of: 32) {
+                            if Task.isCancelled || safetyReason() != nil { return (checked, errors, true) }
+                            if iteration >= 32 && clock.now >= deadline { break }
+                        }
                         if integerAnswer() != 2216012086724862757 { errors += 1 }
                         if floatAnswer() != 4195328 { errors += 1 }
                         checked += 2
@@ -70,20 +115,21 @@ public enum HardwareEngine {
                     return (checked, errors, false)
                 }
             }
-            var total = 0; var errors = 0; var stopped = false; var done = 0
+            var total = 0
+            var errors = 0
+            var stopped = false
             for await item in group {
-                total += item.0; errors += item.1; stopped = stopped || item.2; done += 1
-                emit(.init(.cpu, Double(done) / Double(workers), "\(total) known-answer checks completed"))
+                total += item.0
+                errors += item.1
+                stopped = stopped || item.2
             }
             return (total, errors, stopped)
         }
-        let status: HardwareOutcome = counts.1 > 0 ? .failed : (counts.2 ? .stopped : .passed)
-        return .init(test: .cpu, outcome: status, summary: counts.2 ? "Workload stopped for resource pressure or cancellation." : "\(counts.0) known-answer checks; \(counts.1) mismatches.", metrics: [.init("Concurrent workers", "\(workers)"), .init("Completed checks", "\(counts.0)"), .init("Mismatches", "\(counts.1)")], nextStep: counts.1 > 0 ? "Repeat after cooling. Persistent mismatches warrant Apple Diagnostics and hardware service; software can also cause failures." : "If symptoms persist, run Apple Diagnostics for broader hardware coverage.")
     }
-    static func memory(_ emit: @Sendable (HardwareProgress) -> Void) -> HardwareTestResult {
-        let bytes = 64 * 1024 * 1024
+    static func memory(_ test: HardwareTest, mebibytes: Int, _ emit: @Sendable (HardwareProgress) -> Void) -> HardwareTestResult {
+        let bytes = mebibytes * 1_048_576
         let count = UInt32(bytes / 8)
-        guard let raw = malloc(bytes) else { return .init(test: .memory, outcome: .unavailable, summary: "Could not allocate 64 MiB.", nextStep: "Close memory-heavy apps and retry.") }
+        guard let raw = malloc(bytes) else { return .init(test: test, outcome: .unavailable, summary: "Could not allocate \(mebibytes) MiB.", nextStep: "Close memory-heavy apps and retry.") }
         defer { free(raw) }
         let pointer = raw.assumingMemoryBound(to: UInt64.self)
         let patterns: [(String, UInt64, Int32)] = [("Zeroes", 0, 0), ("Ones", .max, 0), ("Alternating A", 0xAAAAAAAAAAAAAAAA, 0), ("Alternating 5", 0x5555555555555555, 0), ("Address-derived", 0, 1), ("Inverted address-derived", .max, 1)]
@@ -95,11 +141,11 @@ public enum HardwareEngine {
             let errors = lc_memory_check(pointer, count, pattern, address, &first)
             if errors > 0 && firstFailure == nil { firstFailure = first }
             mismatches += errors; complete += 1
-            emit(.init(.memory, Double(complete) / 6, "\(name): checked 64 MiB"))
+            emit(.init(test, Double(complete) / 6, "\(name): checked \(mebibytes) MiB"))
         }
-        var metrics: [HardwareMetric] = [.init("Allocation", "64 MiB"), .init("Patterns completed", "\(complete) / 6"), .init("Total data compared", "\(complete * 64) MiB"), .init("Mismatched words", "\(mismatches)")]
+        var metrics: [HardwareMetric] = [.init("Allocation", "\(mebibytes) MiB"), .init("Patterns completed", "\(complete) / 6"), .init("Total data compared", "\(complete * mebibytes) MiB"), .init("Mismatched words", "\(mismatches)")]
         if let firstFailure { metrics.append(.init("First mismatch byte offset", "\(UInt64(firstFailure) * 8)")) }
-        return .init(test: .memory, outcome: mismatches > 0 ? .failed : (complete == 6 ? .passed : .stopped), summary: complete == 6 ? "Six write/read patterns completed in the allocated memory." : "Stopped before all patterns completed because resource pressure rose.", metrics: metrics, nextStep: mismatches > 0 ? "Save your work. Repeat and run Apple Diagnostics; a mismatch needs investigation." : "This bounded allocation cannot rule out faults elsewhere in physical RAM.")
+        return .init(test: test, outcome: mismatches > 0 ? .failed : (complete == 6 ? .passed : .stopped), summary: complete == 6 ? "Six write/read patterns completed in the allocated memory." : "Stopped before all patterns completed because resource pressure rose.", metrics: metrics, nextStep: mismatches > 0 ? "Save your work. Repeat and run Apple Diagnostics; a mismatch needs investigation." : "This bounded allocation cannot rule out faults elsewhere in physical RAM.")
     }
     static func gpuExpected(_ value: UInt32, pass: UInt32) -> UInt32 { (value &* 1664525 &+ 1013904223) ^ (pass &* 2654435761) }
     static func gpu(_ emit: @Sendable (HardwareProgress) -> Void) -> HardwareTestResult {

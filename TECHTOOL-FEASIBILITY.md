@@ -1,5 +1,49 @@
 # Techtool Pro features in Lucius
 
+## Consumer product direction
+
+Lucius should help a Mac owner answer three questions after each run. What did the Mac report? Has it changed since the last comparable check? What should I do next? Use a threshold only when the operating system, device vendor, or a clearly labeled Lucius rule supplies it. A one-second observation and a completed hardware test have different evidentiary value.
+
+| Product to learn from | Capability to match | Lucius direction |
+| --- | --- | --- |
+| [Techtool Pro](https://www.micromat.com/products/techtool-pro/) | Guided breadth and separate storage integrity and hardware tests | Symptom-specific workflows now reuse existing checks and offer a next action. Show dependencies and the limits of each test. |
+| [DriveDx](https://binaryfruit.com/drivedx/help/) | Per-drive counters, self-tests and measurement history | Read macOS-reported SMART and supported counters for the startup drive and manually checked connected drives. Match prior readings only where local identifiers are available. |
+| [iStat Menus](https://bjango.com/mac/istatmenus/) | History and correlation across memory, CPU, network and sensors | Compare saved runs and capture intermittent symptoms with user-started, one-minute recordings. |
+| [Apple Diagnostics](https://support.apple.com/102550) and [Disk Utility](https://support.apple.com/102611) | Hardware reference codes and filesystem troubleshooting | Send users to the right system tool when Lucius’s evidence points beyond its coverage. Keep SMART, available space and filesystem integrity distinct. |
+
+### Release priorities
+
+1. **Explain the evidence.** The current pass adds measured memory activity, startup drive SMART and available counters, absolute storage headroom, and comparisons with earlier saved readings. Validate unknown and partial states alongside normal and flagged examples.
+2. **Guide by symptom.** Implemented for slowdown, heat, battery drain, storage warnings and connection drops. A first-time-user comprehension study remains open.
+3. **Capture intermittent problems.** Implemented a one-minute timeline with a sample selector, a visible stop control, local retention and CSV export. Long-run overhead and accessibility studies remain open.
+4. **Validate specialist coverage.** Connected-drive SMART and separate read-only startup filesystem verification are implemented. A support matrix across macOS versions, fan-equipped and fanless Apple silicon, Intel, and USB and Thunderbolt storage remains a validation objective.
+
+NVMe wear and spare-capacity interpretation follows the [NVMe health information specification](https://nvmexpress.org/wp-content/uploads/NVM-Express-1_4c-2021.06.28-Ratified.pdf). Lucius reads the counters macOS exposes and leaves missing values ungraded.
+
+
+## Coverage matrix for the consumer workflows
+
+| Area | Verified coverage | Remaining hardware or OS coverage |
+| --- | --- | --- |
+| Guided checks | Report round-trip and storage-warning priority are covered by tests. The host smoke exercises the local network path. | Captive portals, VPN changes, and actual DNS or internet reachability are outside the local path assessment. |
+| System recorder | CPU tick deltas and counter wrap, cancellation, sample retention, and CSV shape. The optional host smoke runs a full minute and a stopped run. | Behavior across sleep, Intel hardware, and the macOS 14 minimum deployment target still needs physical testing. |
+| Physical storage | Matched SMART reports on the internal Apple SSD in a 15-inch M3 MacBook Air. Missing, flagged and ambiguous records have fixtures. | A USB or Thunderbolt enclosure must expose drive data to macOS. No connected enclosure or Intel disk was available for this verification. |
+| Filesystem | Read-only startup-volume operation with separate success, reported corruption, interruption and unavailable outcomes. | External filesystem verification and repair are separate capabilities. macOS Recovery may be required for some startup volumes. |
+
+Run the host integration check with `LUCIUS_WORKFLOW_SMOKE=1 ./script/test.sh --filter DiagnosticTests/testLiveConsumerWorkflows`. It runs for about one minute plus the time for storage checks and places no load on the drive beyond read-only verification.
+
+## Deeper diagnostic workloads
+
+| Tool | Implemented evidence | Coverage limits |
+| --- | --- | --- |
+| Selected storage | Mounted-volume filesystem and partition-map verification, bounded local file throughput, and a 32 MiB SHA-256 checked write/readback | A temporary file tests one workload. macOS or a bridge can limit visibility. No repair or durable-write benchmark. |
+| USB and Thunderbolt | macOS-reported device hierarchy, hub relationships, and exposed link metadata | Physical enclosure, cable and bus faults require additional evidence. |
+| Active networking | DNS, TCP or QUIC, TLS and HTTPS timings for one Apple endpoint, with separate Wi-Fi link telemetry | Proxy or cache behavior can omit phase data. DNS and throughput beyond the measured request are separate. |
+| Compute and memory | Single-worker and multithread CPU rates. Six RAM patterns in a 128–512 MiB extended allocation | No machine-wide fault certification, exhaustive RAM coverage, or universal rate target. |
+| Graphics and video | Deterministic Metal render readback, existing GPU compute check, and fixed H.264/HEVC decode fixtures | The render target is offscreen. The operating system chooses the video decoder. |
+
+Verified on the built-in storage, Wi-Fi, and Apple M3 of the development Mac. USB and Thunderbolt enclosure behavior needs separate hardware checks.
+
 ## October 22 review and implementation update
 
 The 0.2 build was a useful inventory/status overview, not an equivalent to Techtool's active hardware tests. Version 0.3 adds four substantive hardware capabilities alongside it:
@@ -16,7 +60,7 @@ Techtool's fan test actively varies fan speed. Lucius does not claim this. The d
 
 Sources: [Techtool Pro manual](https://www.micromat.com/product_manuals/techtool_pro_21_manual.pdf), [Apple model identification](https://support.apple.com/en-ie/102869), [Apple M3 Air description](https://www.apple.com/newsroom/2024/03/apple-unveils-the-new-13-and-15-inch-macbook-air-with-the-powerful-m3-chip/), [Metal compute](https://developer.apple.com/documentation/metal/performing-calculations-on-a-gpu), and the [MIT-licensed Stats SMC adapter](https://github.com/exelban/stats/blob/master/SMC/smc.swift). The SMC wire layout/read encodings were cross-checked with Stats; attribution is included in `THIRD-PARTY-NOTICES.md` and the app bundle.
 
-Still outside this release: detailed SMART, physical USB/Bluetooth/Thunderbolt tests, active network/DNS probes, Bonjour discovery, complete media decoding, disk benchmarks and background monitoring. Disk repair/recovery/cloning/wiping remain outside the accepted scope. The original feasibility classification below is historical planning, not a statement that those candidates all shipped.
+Still outside this release: full SMART attribute coverage and drive self-tests, physical USB/Bluetooth/Thunderbolt tests, active network/DNS probes, Bonjour discovery, complete media decoding, disk benchmarks and background monitoring. Disk repair/recovery/cloning/wiping remain outside the accepted scope. The original feasibility classification below is historical planning, not a statement that those candidates all shipped.
 
 
 Assessment: October 18, 2026. Original feasibility study with an implementation update below.

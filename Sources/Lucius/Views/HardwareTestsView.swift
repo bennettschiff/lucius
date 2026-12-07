@@ -18,7 +18,6 @@ struct HardwareTestsView: View {
             VStack(alignment: .leading, spacing: 24) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("HARDWARE TEST LAB").eyebrow()
                         Text("Hardware tests").font(.system(size: 29, weight: .bold))
                         Text(store.isTesting ? "Follow each test as it runs." : store.hardwarePhase).font(.system(size: 12)).foregroundStyle(Theme.dim)
                     }
@@ -37,7 +36,7 @@ struct HardwareTestsView: View {
                     .font(.system(size: 13)).foregroundStyle(Theme.cyan)
                 Text("These tests briefly use CPU, memory and GPU resources. Each workload has a 20-second deadline and stops for elevated memory or serious thermal pressure at its checkpoints. Keep your Mac on a ventilated surface.")
                     .font(.system(size: 12)).foregroundStyle(Theme.dim).lineSpacing(4)
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 290), alignment: .topLeading)], spacing: 12) {
                     ForEach(HardwareTest.allCases) { test in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack {
@@ -100,26 +99,44 @@ struct HardwareResultCard: View {
     private var color: Color {
         switch result.outcome { case .failed, .stopped: Theme.amber; case .passed: Theme.green; case .observed: Theme.teal; case .unavailable: Theme.dim }
     }
+
+    private var outcomeSymbol: String {
+        switch result.outcome {
+        case .passed: "checkmark.circle.fill"
+        case .failed: "exclamationmark.triangle.fill"
+        case .observed: "waveform.path"
+        case .unavailable: "questionmark.circle"
+        case .stopped: "stop.circle"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 Label(result.test.title, systemImage: result.test.symbol).font(.system(size: 17, weight: .medium))
                 Spacer()
-                Text(result.outcome.rawValue).foregroundStyle(color)
+                Label {
+                    Text(result.outcome.rawValue)
+                } icon: {
+                    Image(systemName: outcomeSymbol).foregroundStyle(color)
+                }.font(.callout.weight(.medium))
                 Text(String(format: "%.2f s", result.elapsed)).foregroundStyle(Theme.dim)
             }
             Text(result.summary).font(.system(size: 14)).textSelection(.enabled)
-            LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)], spacing: 14) {
+            DiagnosticReferenceView(reference: result.reference)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), alignment: .topLeading)], spacing: 14) {
                 ForEach(result.metrics) { metric in
                     VStack(alignment: .leading, spacing: 4) {
                         Text(metric.name.uppercased()).eyebrow()
-                        Text(metric.value).font(.system(size: 16, weight: .light, design: .rounded)).foregroundStyle(color).textSelection(.enabled)
+                        Text(metric.value).font(.system(size: 16, weight: .medium, design: .rounded)).textSelection(.enabled)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             if !result.samples.isEmpty { SensorTrace(samples: result.samples) }
-            Text("Coverage: \(result.test.coverage)").font(.system(size: 11)).foregroundStyle(Theme.dim).lineSpacing(4)
-            Text(result.nextStep).font(.system(size: 12)).lineSpacing(4)
+            Text(result.nextStep).font(.callout).lineSpacing(3)
+            DisclosureGroup("Test coverage") {
+                Text(result.test.coverage).font(.callout).foregroundStyle(.secondary).padding(.top, 5)
+            }.font(.caption)
         }.padding(22).frame(maxWidth: .infinity, alignment: .leading).panel()
     }
 }

@@ -14,11 +14,11 @@ enum Theme {
     static let green = Color.green
 
     static func color(for test: HardwareTest) -> Color {
-        switch test { case .cpu: cyan; case .memory: violet; case .gpu: teal; case .cooling: amber }
+        switch test { case .cpu: cyan; case .memory, .memoryExtended: violet; case .gpu, .render, .media: teal; case .cooling: amber }
     }
 
     static func color(for section: WorkspaceSection) -> Color {
-        switch section { case .home: cyan; case .scan: cyan; case .diagnostics: teal; case .hardware: violet; case .history: amber; case .about: cyan }
+        switch section { case .home: cyan; case .recording: teal; case .scan: cyan; case .diagnostics: teal; case .hardware: violet; case .history: amber; case .about: cyan }
     }
     static func color(for observation: ComponentObservation?) -> Color {
         switch observation {

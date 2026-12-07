@@ -38,8 +38,8 @@ The native sidebar groups Checkup, Tools and Library. History reopens saved repo
 
 The System overview sidebar offers a quick overview and custom selection of six read-only groups:
 
-- Memory pressure (where exposed), installed memory, swap usage and macOS thermal state.
-- Local volume capacity, with low-space review and shared APFS capacity context.
+- Memory pressure and thermal state, plus installed, wired and compressed RAM and a roughly one-second swap-activity sample when macOS exposes the counters.
+- Local volume capacity and free space above or below the review threshold. Startup drive SMART status and supported drive-reported wear, spare capacity, media errors, temperature and hours appear separately from free space.
 - Battery/UPS charge and available battery condition, cycle count and capacity.
 - Active addressed network interfaces, without sending network probes.
 - FileVault, System Integrity Protection and Gatekeeper configuration.
@@ -47,17 +47,34 @@ The System overview sidebar offers a quick overview and custom selection of six 
 
 Inspect up to 10 selected local applications for bundle metadata, code signatures and executable architectures. Check up to 20 selected local JSON/plist files or PNG/JPEG/GIF headers, capped at 4 MiB per file. Image pixels and animation frames are not fully validated. These checks never launch selected apps or rewrite selected files.
 
-Reports distinguish observed, review, unavailable and informational findings. Completed or partial reports can be exported as Markdown; exports can contain device, volume, application and file names. The last ten detailed overviews persist in `~/Library/Application Support/Lucius/diagnostic-reports.json` and reopen from System overview or History; compact run summaries join the 40-entry local history.
+Reports show what was measured and compare matching readings with a previous completed report when one is available. Completed or partial reports can be exported as Markdown; exports can contain device, volume, application and file names. The last ten detailed overviews persist in `~/Library/Application Support/Lucius/diagnostic-reports.json` and reopen from System overview or History; compact run summaries join the 40-entry local history.
 
 System command output and runtimes are capped. Cancellation and normal application quit stop and reap owned utility processes. No disk repair, recovery, cloning, wiping, cache cleanup, automatic repair or continuous monitor is included. Hardware workloads are separate from the read-only overview. The expanded roadmap is in `TECHTOOL-FEASIBILITY.md`.
 
-## Hardware tests (0.3)
+## Guided checkups, recordings, and storage tools
+
+- In **Checkup**, choose a symptom to run targeted, read-only checks. Each report gives a next step. The connection check adds macOS’s routing assessment and sends no test traffic.
+- In **Recording**, collect system-wide CPU usage, memory pressure, compressed RAM, swap activity and thermal state for up to one minute. The timeline and sample slider share the same elapsed time. **Stop and save** keeps samples already taken. The last ten recordings stay on this Mac and can be reopened in History or exported to CSV.
+- In **System Overview → Storage tools**, check up to six connected physical drives for SMART and available counters. Readings and support vary by drive and bridge. History matches earlier completed reports using a local partition fingerprint with model and size. A cloned or repartitioned device can affect matching. The fingerprint is omitted from reports exported as Markdown.
+- **Verify startup filesystem** runs macOS’s separate, read-only startup-volume verification for up to 30 seconds. Timeouts or a volume that requires Recovery may yield an unavailable result. The app displays the returned check log and does not invoke repair.
+
+## Deeper diagnostic tools
+
+- **Storage tools** can verify a selected mounted local volume and, when it maps to one physical disk, the disk’s partition map. Each verification has a 30-second command limit. These commands perform verification only.
+- **Measure a file read** samples up to 64 MiB. **Write and readback** creates and immediately unlinks a private temporary file, then compares 32 MiB using SHA-256. Rates describe the selected filesystem workload. They are not calibrated drive benchmarks or measurements of durable writes.
+- **Inspect USB and Thunderbolt** lists the hierarchy and link metadata macOS reports. Some devices and bridges provide few details. Reported link speed describes the connection or device capability.
+- **Network tools** sends one explicitly requested HTTPS HEAD request to `www.apple.com`. See DNS, TCP or QUIC, TLS, and time to first byte when macOS measures them. It reports Wi-Fi link telemetry separately. Caches, proxies, and reused connections can leave phases unreported.
+
+## Hardware tests
 
 A separate Hardware tests workspace runs actual bounded workloads:
 
-- **CPU:** up to two seconds of integer FNV-1a and exact floating-point known-answer checks on up to four concurrent workers; a fixed iteration ceiling also applies. Volatile accumulators prevent optimization from removing the workload.
+- **CPU:** single-worker and two multithreaded phases of integer FNV-1a and exact floating-point known-answer checks. Reports checks per second for each phase, mismatches, and the change between multithreaded phases.
 - **RAM:** six write/read patterns over a 64 MiB allocation (384 MiB compared). Volatile accesses keep comparisons real; mismatch counts and first offset are recorded.
 - **GPU:** four Metal compute passes, 8 MiB of shared buffers, every output compared with a CPU reference (4,194,304 values). Outputs are poisoned before dispatch to detect an unexecuted kernel.
+- **Extended RAM:** six patterns over a 128–512 MiB allocation selected from installed memory. Reports coverage and mismatches. CPU, RAM, and GPU validations still apply only to their test workload.
+- **Metal render:** renders a deterministic pattern and compares 65,536 RGBA pixels after texture readback.
+- **Video decode:** checks frame counts, dimensions, and changing pixel patterns in two eight-frame H.264 and HEVC fixtures. macOS chooses the decoder. The synthetic fixtures in `Resources/Diagnostics` were generated from a 64 × 64 luminance checkerboard that flips every two frames.
 - **Cooling:** eleven temperature/fan-RPM/thermal-state samples over ten seconds, with charts and raw readings. SMC access is read-only and model-dependent. Raw keys are not presented as calibrated component labels. M3 MacBook Air models are explicitly identified as fanless.
 
 Every test runs in a separate packaged worker with a 20-second deadline, capped JSON-line output and dedicated process-group cleanup. Workload checkpoints stop on serious thermal pressure or elevated/unreadable memory pressure. Cancel and normal quit wait for worker cleanup. Crashes, missing workers, invalid output and deadlines do not become hardware failures or passes.

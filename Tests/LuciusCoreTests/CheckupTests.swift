@@ -25,7 +25,7 @@ final class CheckupTests: XCTestCase, @unchecked Sendable {
         let report = await CheckupRunner.run(.extended, worker: unusedWorker, execute: { step, _, _ in
             .init(step: step)
         }, onUpdate: { _ in })
-        XCTAssertEqual(report.results.map(\.step), [.components] + DiagnosticCategory.systemChecks.map(CheckupStep.system) + HardwareTest.allCases.map(CheckupStep.hardware))
+        XCTAssertEqual(report.results.map(\.step), [.components] + DiagnosticCategory.systemChecks.map(CheckupStep.system) + HardwareTest.standardSuite.map(CheckupStep.hardware))
         XCTAssertEqual(Set(report.results.map(\.id)).count, report.results.count)
     }
 

@@ -13,7 +13,7 @@ public enum CheckupPlan: String, CaseIterable, Codable, Sendable, Identifiable {
     }
     public var steps: [CheckupStep] {
         [.components] + (self == .quick ? [.resources, .storage, .power] : DiagnosticCategory.systemChecks).map(CheckupStep.system)
-        + (self == .extended ? HardwareTest.allCases.map(CheckupStep.hardware) : [])
+        + (self == .extended ? HardwareTest.standardSuite.map(CheckupStep.hardware) : [])
     }
 }
 
@@ -48,6 +48,7 @@ public struct CheckupStepResult: Identifiable, Codable, Sendable {
         let unavailable = findings.filter { $0.status == .unavailable }.count
         if review > 0 { return "\(review) to review" }
         if unavailable > 0 { return "\(unavailable) unavailable" }
+        if findings.contains(where: \.meritsMonitoring) { return "Monitor" }
         return state.rawValue
     }
     public init(step: CheckupStep, state: CheckupStepState = .finished, findings: [DiagnosticFinding] = [],
@@ -72,6 +73,7 @@ public struct CheckupReport: Identifiable, Codable, Sendable {
     public var headline: String {
         if !completed { return "Checkup stopped · partial results" }
         if reviewCount > 0 { return "\(reviewCount) finding\(reviewCount == 1 ? "" : "s") to review" }
+        if findings.contains(where: \.meritsMonitoring) { return "Thermal pressure worth monitoring" }
         let assessed = findings.contains { $0.status == .observed } || results.contains {
             $0.hardware?.outcome == .passed || $0.hardware?.outcome == .observed
         }
@@ -88,7 +90,7 @@ public struct CheckupReport: Identifiable, Codable, Sendable {
     public var markdown: String {
         let sections = results.map { result in
             var text = "## \(result.step.title) · \(result.state.rawValue)\n\n\(result.detail)\n\n"
-            text += result.findings.map { "### \($0.title) · \($0.status.rawValue)\n\n\($0.value)\n\n\($0.explanation)\n\nObserved: \($0.checkedAt.formatted(.iso8601))" }.joined(separator: "\n\n")
+            text += result.findings.map { $0.markdown(title: $0.displayTitle, alongside: result.findings) }.joined(separator: "\n\n")
             if let hardware = result.hardware { text += "\n\n\(hardware.outcome.rawValue): \(hardware.summary)" }
             return text
         }
@@ -154,7 +156,8 @@ public enum CheckupRunner {
                 case .notObserved, .changed, .ambiguous, .unavailable: .unavailable
                 }
                 let cpu = result.averageCPU.map { String(format: " · %.1f%% CPU", $0) } ?? ""
-                return .init(.components, result.component.name, status, result.observation.rawValue + cpu, result.explanation)
+                return .init(.components, result.component.name, status, result.observation.rawValue + cpu, result.explanation,
+                             sustainedComponentCPU: status == .unavailable ? nil : result.sustainedCPUFloor)
             })
         case .system(let category):
             let collector = CheckupFindings()

@@ -12,6 +12,7 @@ extension ScanStore {
 
     var activeSection: WorkspaceSection {
         if isCheckingUp { return .home }
+        if isRecording { return .recording }
         if isTesting { return .hardware }
         if isDiagnosing { return .diagnostics }
         return .scan

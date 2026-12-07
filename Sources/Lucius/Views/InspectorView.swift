@@ -32,6 +32,10 @@ struct InspectorView: View {
                             Sparkline(samples: result.cpuSamples).frame(height: 30).accessibilityLabel("CPU samples: \(result.cpuSamples.map { cpuText($0) }.joined(separator: ", "))")
                             Text("\(result.cpuSamples.count) one-second intervals · average CPU").font(.system(size: 11)).foregroundStyle(Theme.dim)
                         }
+                        DiagnosticReferenceView(reference: Scanner.cpuReference(
+                            sustained: [.observed, .elevated].contains(result.observation) ? result.sustainedCPUFloor : nil
+                        ))
+                        Text("Memory footprint has no universal pass/fail cutoff.").font(.caption).foregroundStyle(.secondary)
                         Text(result.explanation).font(.system(size: 11)).foregroundStyle(Theme.dim).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                         Text("Measured \(result.checkedAt.formatted(date: .omitted, time: .standard))")
                             .font(.system(size: 11, design: .monospaced)).foregroundStyle(Theme.dim)

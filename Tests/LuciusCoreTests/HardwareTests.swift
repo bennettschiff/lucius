@@ -55,6 +55,16 @@ final class HardwareTests: XCTestCase, @unchecked Sendable {
         XCTAssertEqual(HardwareEngine.gpuExpected(1, pass: 0), 1015568748)
         XCTAssertEqual(HardwareEngine.gpuExpected(.max, pass: 0), 1012239698)
     }
+    func testGraphicsFixturesExerciseDifferentPixelsAndFrames() {
+        XCTAssertEqual(GraphicsWorkloads.expectedRenderPixel(x: 5, y: 5).0, 255)
+        XCTAssertEqual(GraphicsWorkloads.expectedRenderPixel(x: 250, y: 250).1, 0)
+        XCTAssertNotEqual(GraphicsWorkloads.expectedRenderPixel(x: 5, y: 5).2,
+                          GraphicsWorkloads.expectedRenderPixel(x: 46, y: 5).2)
+        XCTAssertFalse(GraphicsWorkloads.expectsWhite(frame: 0, x: 8, y: 8))
+        XCTAssertTrue(GraphicsWorkloads.expectsWhite(frame: 0, x: 48, y: 8))
+        XCTAssertTrue(GraphicsWorkloads.expectsWhite(frame: 2, x: 8, y: 8))
+    }
+
     func testUnknownMacDoesNotInferFanlessDesign() {
         XCTAssertTrue(HardwareEngine.coolingDesign(model: "Mac15,13").contains("Fanless"))
         XCTAssertFalse(HardwareEngine.coolingDesign(model: "Unknown").contains("Fanless"))

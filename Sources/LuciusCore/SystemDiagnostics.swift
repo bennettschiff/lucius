@@ -10,8 +10,8 @@ public enum SystemDiagnostics {
             try Task.checkCancellation()
             let findings: [DiagnosticFinding]
             switch category {
-            case .resources: findings = resources()
-            case .storage: findings = storage()
+            case .resources: findings = try await resources()
+            case .storage: findings = storage() + (try await DriveDiagnostics.startupDrives())
             case .power: findings = await power()
             case .network: findings = network()
             case .security: findings = try await security()
@@ -23,14 +23,27 @@ public enum SystemDiagnostics {
         }
     }
 
-    private static func resources() -> [DiagnosticFinding] {
+    private static func resources() async throws -> [DiagnosticFinding] {
+        let first = MemoryDiagnostics.snapshot()
+        let timer = ContinuousClock()
+        let began = timer.now
+        if first != nil { try await Task.sleep(for: .seconds(1)) }
+        let latest = first == nil ? nil : MemoryDiagnostics.snapshot()
+        let elapsed = began.duration(to: timer.now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        var evidence: [DiagnosticMeasurement] = []
+        if let memory = latest ?? first {
+            evidence = [.init(.wiredMemory, memory.wired), .init(.compressedMemory, memory.compressed)]
+        }
+        let traffic = first.flatMap { first in latest?.traffic(since: first) } ?? []
+        evidence += traffic
         var level: Int32 = 0
         var size = MemoryLayout.size(ofValue: level)
         let pressure = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? level : nil
         let state = DiagnosticRules.pressure(pressure)
         var swap = xsw_usage()
         size = MemoryLayout.size(ofValue: swap)
-        let hasSwap = sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0
+        let swapUsed = sysctlbyname("vm.swapusage", &swap, &size, nil, 0) == 0 ? Int64(exactly: swap.xsu_used) : nil
         let thermal = ProcessInfo.processInfo.thermalState
         let thermalLabel: String
         let thermalStatus: DiagnosticStatus
@@ -43,11 +56,13 @@ public enum SystemDiagnostics {
         }
         return [
             .init(.resources, "Memory pressure", state.0, state.1,
-                  "A point-in-time OS pressure reading. High pressure can affect responsiveness; this does not test RAM for hardware faults."),
+                  "macOS reports pressure separately. The readings below describe memory activity during this check.",
+                  measurements: evidence.isEmpty ? nil : evidence, sampleSeconds: traffic.isEmpty ? nil : seconds),
             .init(.resources, "Installed memory", .information, byteLabel(Int64(ProcessInfo.processInfo.physicalMemory)),
                   "Physical memory available to this Mac. Memory use alone is not a diagnosis."),
-            .init(.resources, "Swap in use", hasSwap ? .information : .unavailable, hasSwap ? byteLabel(Int64(swap.xsu_used)) : "Not available",
-                  "Swap can remain allocated after earlier workloads. This snapshot cannot attribute swap to one app or establish current memory pressure."),
+            .init(.resources, "Swap in use", swapUsed == nil ? .unavailable : .information, swapUsed.map(byteLabel) ?? "Not available",
+                  "Swap can remain allocated after earlier workloads. The memory pressure card shows how much moved into or out of swap during this check.",
+                  measurements: swapUsed.map { [.init(.swapUsed, $0)] }),
             .init(.resources, "Thermal state", thermalStatus, thermalLabel,
                   "macOS's overall thermal assessment, not a temperature measurement or a fan test.")
         ]
@@ -70,8 +85,14 @@ public enum SystemDiagnostics {
                 findings.append(.init(.storage, name, .unavailable, "Capacity unavailable", "macOS did not provide capacity values.")); continue
             }
             let status = DiagnosticRules.storageStatus(available: Int64(free), total: Int64(total))
-            findings.append(.init(.storage, name, status, "\(byteLabel(Int64(free))) available / \(byteLabel(Int64(total)))",
-                                  "Below 10% available is flagged for review. APFS volumes may share container space; do not add their capacities. No disk integrity or repair test was performed."))
+            guard status != .unavailable else {
+                findings.append(.init(.storage, name, .unavailable, "Capacity unavailable", "macOS returned inconsistent capacity values."))
+                continue
+            }
+            findings.append(.init(.storage, name, status, "\(byteLabel(Int64(free))) available of \(byteLabel(Int64(total)))",
+                                  "APFS volumes can share the same space. This check measures capacity only.",
+                                  availableStorageFraction: Double(free) / Double(total),
+                                  measurements: [.init(.spaceAvailable, Int64(free)), .init(.spaceTotal, Int64(total))]))
         }
         return findings.isEmpty ? [.init(.storage, "Local storage", .unavailable, "No capacity readings", "No supported local volumes were readable.")] : findings
     }
@@ -84,16 +105,22 @@ public enum SystemDiagnostics {
         var findings: [DiagnosticFinding] = []
         for source in sources.prefix(8) {
             guard let details = IOPSGetPowerSourceDescription(info, source)?.takeUnretainedValue() as? [String: Any] else { continue }
-            let name = details[kIOPSNameKey] as? String ?? "Power source"
+            let name = details[kIOPSTypeKey] as? String == kIOPSInternalBatteryType
+                ? "Battery charge" : (details[kIOPSNameKey] as? String ?? "Power source")
             let current = details[kIOPSCurrentCapacityKey] as? Int
             let maximum = details[kIOPSMaxCapacityKey] as? Int
             let percent: String
+            let status: DiagnosticStatus
             if let current, let maximum, maximum > 0, current >= 0, current <= maximum {
                 percent = String(format: "%.0f%% charged", Double(current) / Double(maximum) * 100)
-            } else { percent = "Charge unavailable" }
+                status = .information
+            } else {
+                percent = "Charge unavailable"
+                status = .unavailable
+            }
             let state = details[kIOPSPowerSourceStateKey] as? String ?? "Power state unavailable"
-            findings.append(.init(.power, name, .information, "\(percent) · \(state)",
-                                  "OS-reported battery or UPS charge. Charge percentage is not battery health or remaining lifespan."))
+            findings.append(.init(.power, name, status, "\(percent) · \(state)",
+                                  "macOS reports current charge and whether the device is using battery or external power."))
         }
         if sources.isEmpty {
             findings.append(.init(.power, "Battery / UPS", .information, "No battery or UPS reported", "This can be normal on a desktop Mac or for an unsupported UPS."))
@@ -103,6 +130,8 @@ public enum SystemDiagnostics {
                 let result = try await DiagnosticCommand.run("/usr/sbin/system_profiler", ["SPPowerDataType", "-json"], seconds: 6)
                 if result.succeeded, let root = try JSONSerialization.jsonObject(with: result.output) as? [String: Any],
                    let entries = root["SPPowerDataType"] as? [[String: Any]] {
+                    // Apple lists both M3 MacBook Air sizes at 1,000 cycles. Leave unverified models unspecified.
+                    let cycleLimit: Int? = ["Mac15,12", "Mac15,13"].contains(HardwareEngine.model) ? 1_000 : nil
                     var found = false
                     for entry in entries {
                         guard let health = entry["sppower_battery_health_info"] as? [String: Any] else { continue }
@@ -110,9 +139,10 @@ public enum SystemDiagnostics {
                         let condition = health["sppower_battery_health"] as? String
                         let cycles = (health["sppower_battery_cycle_count"] as? NSNumber)?.stringValue ?? "Unavailable"
                         let capacity = health["sppower_battery_health_maximum_capacity"] as? String ?? "Unavailable"
-                        let status: DiagnosticStatus = condition == nil ? .unavailable : (condition == "Good" || condition == "Normal" ? .observed : .attention)
+                        let status = DiagnosticRules.batteryStatus(condition)
                         findings.append(.init(.power, "Battery condition", status, condition ?? "Unavailable",
-                                              "OS-reported condition. Cycle count: \(cycles). Maximum capacity: \(capacity). These are estimates, not a prediction of failure."))
+                                              "OS-reported condition. Cycle count: \(cycles). Maximum capacity: \(capacity). These are estimates, not a prediction of failure.",
+                                              batteryCycleLimit: cycleLimit))
                     }
                     if !found { findings.append(batteryUnavailable) }
                 } else { findings.append(batteryUnavailable) }
@@ -142,8 +172,9 @@ public enum SystemDiagnostics {
             cursor = value.ifa_next
         }
         return [.init(.network, "Configured interfaces", names.isEmpty ? .attention : .observed,
-                      names.isEmpty ? "No active addressed interface" : names.sorted().joined(separator: ", "),
-                      "Interfaces marked up with an IP address, including virtual/VPN interfaces. This does not prove internet access, DNS, Wi-Fi signal quality or hardware health. No network requests were sent.")]
+                      "\(names.count) active with an IP address",
+                      "Interfaces marked up with an IP address, including virtual/VPN interfaces. This does not prove internet access, DNS, Wi-Fi signal quality or hardware health. No network requests were sent.\(names.isEmpty ? "" : " Interfaces: " + names.sorted().joined(separator: ", ") + ".")",
+                      measurements: [.init(.activeInterfaces, Int64(names.count))])]
     }
 
     private static func security() async throws -> [DiagnosticFinding] {

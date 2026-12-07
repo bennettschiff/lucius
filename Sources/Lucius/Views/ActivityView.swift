@@ -42,12 +42,14 @@ struct ActivityStatusBar: View {
     private var title: String {
         if store.isCancelling { return "Stopping · waiting for cleanup…" }
         if store.isCheckingUp { return store.checkupPhase }
+        if store.isRecording { return "Recording system activity" }
         if store.isTesting { return store.hardwarePhase }
         if store.isDiagnosing { return store.diagnosticPhase }
         return store.phase
     }
     private var progress: Double? {
         if store.isCheckingUp { return store.checkupProgress }
+        if store.isRecording { return store.recordingProgress }
         if store.isTesting { return store.hardwareProgress }
         if store.isDiagnosing { return store.diagnosticHasProgress ? store.diagnosticProgress : nil }
         return store.isScanning ? store.progress : nil

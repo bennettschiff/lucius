@@ -10,9 +10,9 @@ struct Incident: Identifiable, Codable {
 }
 
 enum WorkspaceSection: String, CaseIterable {
-    case home = "Checkup", scan = "Component scan", diagnostics = "System overview", hardware = "Hardware tests", history = "History", about = "About Lucius"
+    case home = "Checkup", recording = "Recording", scan = "Component scan", diagnostics = "System overview", hardware = "Hardware tests", history = "History", about = "About Lucius"
     var symbol: String {
-        switch self { case .home: "square.grid.2x2"; case .scan: "viewfinder"; case .diagnostics: "waveform.path.ecg"; case .hardware: "cpu"; case .history: "clock.arrow.circlepath"; case .about: "info.circle" }
+        switch self { case .home: "square.grid.2x2"; case .recording: "record.circle"; case .scan: "viewfinder"; case .diagnostics: "waveform.path.ecg"; case .hardware: "cpu"; case .history: "clock.arrow.circlepath"; case .about: "info.circle" }
     }
 }
 
@@ -23,11 +23,16 @@ final class ScanStore {
     var selectedID = "notifications"
     var results: [ComponentResult] = []
     var activeComponentIDs: Set<String> = []
+    var isRecording = false
+    var recordingSamples: [SystemRecordingSample] = []
+    var recordings: [SystemRecording] = []
+    var selectedRecordingID: UUID?
+    var recordingProgress: Double { (recordingSamples.last?.seconds ?? 0) / Double(SystemRecording.intervalCount) }
     var isScanning = false
     var isRecovering = false
     var isDiagnosing = false
     var isTesting = false
-    var selectedTests = Set(HardwareTest.allCases)
+    var selectedTests = Set(HardwareTest.standardSuite)
     var hardwareResults: [HardwareTestResult] = []
     var hardwareReports: [HardwareReport] = []
     var hardwarePhase = "Choose a bounded test to inspect your hardware"
@@ -71,6 +76,7 @@ final class ScanStore {
     private let hardwareURL: URL
     let checkupURL: URL
     let diagnosticURL: URL
+    let recordingURL: URL
 
     init() {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -78,6 +84,8 @@ final class ScanStore {
         hardwareURL = base.appendingPathComponent("Lucius/hardware-reports.json")
         checkupURL = base.appendingPathComponent("Lucius/checkup-reports.json")
         diagnosticURL = base.appendingPathComponent("Lucius/diagnostic-reports.json")
+        recordingURL = base.appendingPathComponent("Lucius/recordings.json")
+        recordings = Self.loadReports([SystemRecording].self, from: recordingURL) ?? []
         checkupReports = Self.loadReports([CheckupReport].self, from: checkupURL) ?? []
         diagnosticReports = Self.loadReports([DiagnosticReport].self, from: diagnosticURL) ?? []
         if let report = diagnosticReports.first {
@@ -93,7 +101,7 @@ final class ScanStore {
         }
     }
 
-    var isBusy: Bool { isCheckingUp || isScanning || isRecovering || isDiagnosing || isTesting }
+    var isBusy: Bool { isRecording || isCheckingUp || isScanning || isRecovering || isDiagnosing || isTesting }
     var selectedComponent: Component { Component.catalog.first { $0.id == selectedID } ?? Component.catalog[0] }
     var selectedResult: ComponentResult? { results.first { $0.id == selectedID } }
     var elevatedCount: Int { results.filter { $0.observation == .elevated }.count }
@@ -170,14 +178,28 @@ final class ScanStore {
 
     func startDiagnostics() {
         let checks = DiagnosticCategory.systemChecks.filter { selectedChecks.contains($0) }
+        runSystemChecks(checks)
+    }
+
+    func startGuidedCheckup(_ symptom: GuidedCheckup) {
+        runSystemChecks(symptom.categories, guided: symptom)
+    }
+
+    private func runSystemChecks(_ checks: [DiagnosticCategory], guided: GuidedCheckup? = nil) {
         guard !checks.isEmpty else { return }
-        runDiagnostics(scope: checks.map(\.rawValue).joined(separator: ", ")) { update in
+        let scope = checks.map(\.rawValue).joined(separator: ", ")
+        let total = checks.count + (guided == .connection ? 1 : 0)
+        runDiagnostics(scope: scope, guided: guided) { update in
             for (index, category) in checks.enumerated() {
                 try Task.checkCancellation()
-                await update("Checking \(category.rawValue)…", [], Double(index) / Double(checks.count))
+                await update("Checking \(category.rawValue)…", [], Double(index) / Double(total))
                 try await SystemDiagnostics.run(categories: [category]) { _, findings in
-                    await update("\(category.rawValue) checked", findings, Double(index + 1) / Double(checks.count))
+                    await update("\(category.rawValue) checked", findings, Double(index + 1) / Double(total))
                 }
+            }
+            if guided == .connection {
+                let path = try await ConnectionDiagnostics.path()
+                await update("Checked the local network path", [path], 1)
             }
         }
     }
@@ -198,7 +220,7 @@ final class ScanStore {
         }
     }
 
-    private func runDiagnostics(scope: String, determinate: Bool = true, operation: @escaping @Sendable (
+    func runDiagnostics(scope: String, determinate: Bool = true, guided: GuidedCheckup? = nil, operation: @escaping @Sendable (
         @escaping @Sendable (String, [DiagnosticFinding], Double) async -> Void
     ) async throws -> Void) {
         guard !isBusy else { return }
@@ -230,7 +252,7 @@ final class ScanStore {
                 diagnosticPhase = "Check stopped · \(error.localizedDescription)"
             }
             let report = DiagnosticReport(startedAt: started, completedAt: Date(), scope: scope,
-                                          completed: completed, findings: diagnosticFindings)
+                                          completed: completed, findings: diagnosticFindings, guidedCheckup: guided)
             diagnosticReport = report
             diagnosticReports.insert(report, at: 0)
             diagnosticReports = Array(diagnosticReports.prefix(10))
