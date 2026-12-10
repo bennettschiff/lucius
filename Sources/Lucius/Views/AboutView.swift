@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct AboutView: View {
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4"
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -15,8 +17,8 @@ struct AboutView: View {
                 section("Evidence, with its limits", "CPU is measured against one core; 100% means one core's worth of work, not the whole Mac. Three consecutive observations at or above 70% are flagged. That is a heuristic, not a diagnosis. A deadlock can use almost no CPU. Process presence and resource readings do not establish interface responsiveness.")
                 section("You control recovery", "Only Notification Center has a restart action in this preview. Lucius verifies the current user, exact executable, process ID, and start time before requesting normal termination. It never escalates to force-kill. A new process and your confirmation are separate outcomes.")
                 section("Quiet by default", "The sonar contours are an abstract illustration, not physical locations or additional measurements. Animation runs only during a visible scan and respects Reduce Motion. No account, network probe, language model, or privileged helper is needed. Diagnostic utilities run only during a requested check and stop on cancellation or quit.")
-                section("Local preview", "This is a locally built app, not a notarized public release. Component paths and process-control permissions can change across macOS versions. No clear issue found means this scan found no clear issue—not that every system is healthy.")
-                Text("Lucius 0.4 · Built for macOS 14 and later").eyebrow()
+                section("Preview build", "This build uses ad hoc signing. Component paths and process-control permissions can change across macOS versions. Scan results describe the components and workloads Lucius measured.")
+                Text("Lucius \(version) · Built for macOS 14 and later").eyebrow()
             }.frame(maxWidth: 740, alignment: .leading).padding(40)
         }
     }

@@ -2,7 +2,11 @@
 
 A native, on-demand Mac diagnostic app and component scanner inspired by Lucius Fox's sonar screen wall.
 
-## Run
+## Install
+
+Download `Lucius.dmg` from [GitHub Releases](https://github.com/bennettschiff/lucius/releases), open it, and drag Lucius into Applications. Release builds support Apple silicon and Intel Macs running macOS 14 or later. The release page has first-launch instructions for the unnotarized preview.
+
+## Build from source
 
 Build and open the app (requires macOS 14+ and Swift 6):
 
@@ -12,7 +16,18 @@ Build and open the app (requires macOS 14+ and Swift 6):
 
 The script builds a SwiftPM executable, packages a local `.app`, signs it ad hoc, and opens it. It only stops an existing process whose executable matches this workspace's bundled app. `--build-only` packages without opening; `--verify` also checks launch; `--stop` closes this workspace's app. `--debug`, `--logs`, and `--telemetry` are interactive developer modes; stop them with Ctrl-C.
 
-Requires macOS 14+ and the Swift 6 compiler. No third-party packages or network credentials are needed. This is a local preview, not a Developer ID-signed or notarized public release. The app runs outside App Sandbox so macOS can permit inspection and user-requested process control.
+Requires macOS 14+ and the Swift 6 compiler. No third-party packages or network credentials are needed. Local and GitHub preview builds use ad hoc signing. The app runs outside App Sandbox so macOS can permit inspection and user-requested process control.
+
+## Publish an update
+
+After pushing the release commit, tag that commit and push the tag.
+
+```sh
+git tag v0.4.1
+git push origin v0.4.1
+```
+
+The [release workflow](https://github.com/bennettschiff/lucius/actions/workflows/release.yml) runs the tests, builds and verifies a Universal `Lucius.dmg`, and publishes it under that tag. Use a suffix such as `-preview.1` to mark it as a prerelease in GitHub. You can also run the workflow manually to check a build and download its DMG from the run’s artifacts.
 
 ## Guided checkups (0.4)
 
